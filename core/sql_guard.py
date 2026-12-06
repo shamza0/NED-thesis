@@ -5,8 +5,11 @@ import sqlglot.expressions as exp
 
 DENYLIST = {
     "INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE",
-    "ATTACH", "PRAGMA", "REPLACE", "TRUNCATE", "VACUUM",
+    "ATTACH", "PRAGMA", "TRUNCATE", "VACUUM",
 }
+# REPLACE is only dangerous as a statement (REPLACE INTO / INSERT OR REPLACE);
+# replace(str, a, b) is a harmless SQLite string function.
+_REPLACE_STMT = re.compile(r"\bREPLACE\s+INTO\b")
 
 # All table + column names known to exist in the schema
 KNOWN_TABLES = {
@@ -59,6 +62,9 @@ def guard(sql: str) -> str:
         # word-boundary match to avoid false positives like "CREATED_AT"
         if re.search(rf"\b{token}\b", upper):
             raise GuardError(f"Forbidden token in SQL: {token}")
+
+    if _REPLACE_STMT.search(upper):
+        raise GuardError("Forbidden token in SQL: REPLACE")
 
     # 2. Parse
     try:

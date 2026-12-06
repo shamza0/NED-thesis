@@ -11,7 +11,7 @@ from . import config
 from .llm import generate, QueryPlan
 from .sql_guard import guard, GuardError
 from .db import execute_query, QueryError, QueryTimeoutError
-from .charts import build_chart
+from .charts import build_chart_ex
 
 
 @dataclass
@@ -24,6 +24,8 @@ class PipelineResult:
     sql_latency: float
     retried: bool
     error: Optional[str] = None
+    chart_kind: str = "table"        # what the chart rules selected
+    hint_overridden: bool = False    # True if rules disagreed with plan.chart_hint
 
 
 def ask(question: str, model: str = None) -> PipelineResult:
@@ -58,13 +60,19 @@ def ask(question: str, model: str = None) -> PipelineResult:
             raise
 
         t_sql = time.perf_counter()
-        df = execute_query(safe_sql)
+        try:
+            df = execute_query(safe_sql)
+        except (QueryError, QueryTimeoutError) as e2:
+            _log(question, safe_sql, str(e2), llm_lat, time.perf_counter() - t_sql,
+                 retried=True, model=model)
+            raise
 
     sql_lat = time.perf_counter() - t_sql
 
-    fig = build_chart(df, plan) if not df.empty else None
+    fig, chart_kind, overridden = build_chart_ex(df, plan)
 
-    _log(question, safe_sql, None, llm_lat, sql_lat, retried=retried, model=model)
+    _log(question, safe_sql, None, llm_lat, sql_lat, retried=retried, model=model,
+         chart_hint=plan.chart_hint, chart_kind=chart_kind, hint_overridden=overridden)
 
     return PipelineResult(
         plan=plan,
@@ -74,10 +82,13 @@ def ask(question: str, model: str = None) -> PipelineResult:
         llm_latency=llm_lat,
         sql_latency=sql_lat,
         retried=retried,
+        chart_kind=chart_kind,
+        hint_overridden=overridden,
     )
 
 
-def _log(question, sql, error, llm_lat, sql_lat, retried, model):
+def _log(question, sql, error, llm_lat, sql_lat, retried, model,
+         chart_hint=None, chart_kind=None, hint_overridden=None):
     config.TRACE_LOG.parent.mkdir(parents=True, exist_ok=True)
     entry = {
         "question": question,
@@ -87,6 +98,9 @@ def _log(question, sql, error, llm_lat, sql_lat, retried, model):
         "llm_latency": round(llm_lat, 3),
         "sql_latency": round(sql_lat, 3),
         "retried": retried,
+        "chart_hint": chart_hint,
+        "chart_kind": chart_kind,
+        "hint_overridden": hint_overridden,
     }
     with open(config.TRACE_LOG, "a") as f:
         f.write(json.dumps(entry) + "\n")

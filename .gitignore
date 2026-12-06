@@ -3,3 +3,5 @@ __pycache__/
 *.pyc
 data/foodpanda_lite.db
 eval/results/
+eval/results/audio_tts/
+eval/results/usability_sessions.jsonl

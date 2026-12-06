@@ -13,6 +13,7 @@ from core import config
 from core.llm import generate
 from core.sql_guard import guard, GuardError, HallucinationError
 from core.db import execute_query, QueryError, QueryTimeoutError
+from core.charts import build_chart_ex
 
 GOLD_PATH = Path(__file__).parent / "gold_questions.json"
 RESULTS_DIR = Path(__file__).parent / "results"
@@ -46,11 +47,13 @@ def run_eval(model: str, use_retry: bool):
     tag = f"{model.replace(':', '_').replace('.', '_')}_{'retry' if use_retry else 'noretry'}"
     trace_path = RESULTS_DIR / f"{tag}_trace.jsonl"
     csv_path   = RESULTS_DIR / f"{tag}.csv"
+    trace_path.write_text("")   # fresh trace per run (it used to append across re-runs)
 
     stats = {
         "correct": 0, "total": 0,
         "guard_blocked": 0, "hallucinated": 0,
         "retry_attempted": 0, "retry_success": 0,
+        "hint_agree": 0, "chart_correct": 0,
         "latencies": [],
         "by_difficulty": {"easy": {"c": 0, "t": 0}, "medium": {"c": 0, "t": 0}, "hard": {"c": 0, "t": 0}},
     }
@@ -72,7 +75,11 @@ def run_eval(model: str, use_retry: bool):
         correct  = False
         blocked  = False
         halluc   = False
+        hint_ok  = False
+        chart_ok = False
         error_msg = None
+        pred_sql = None
+        n_pred = None
 
         try:
             plan, _ = generate(question, model=model)
@@ -97,7 +104,13 @@ def run_eval(model: str, use_retry: bool):
                     raise
 
             df_gold = gold_cache.get(qid)
+            pred_sql = safe_sql
+            n_pred = len(df_pred)
             correct = _sets_equal(df_pred, df_gold)
+            expected = q.get("expected_chart")
+            hint_ok = plan.chart_hint == expected
+            _, kind, _ = build_chart_ex(df_pred, plan)
+            chart_ok = kind == expected
 
         except GuardError:
             blocked = True
@@ -111,6 +124,8 @@ def run_eval(model: str, use_retry: bool):
         if correct:
             stats["correct"] += 1
             stats["by_difficulty"][diff]["c"] += 1
+        stats["hint_agree"] += hint_ok
+        stats["chart_correct"] += chart_ok
         if blocked:
             stats["guard_blocked"] += 1
         if halluc:
@@ -120,8 +135,12 @@ def run_eval(model: str, use_retry: bool):
         row = {
             "id": qid, "difficulty": diff, "correct": correct,
             "retried": retried, "blocked": blocked,
-            "hallucinated": halluc, "latency": round(latency, 3),
+            "hallucinated": halluc, "hint_agrees": hint_ok, "chart_correct": chart_ok,
+            "latency": round(latency, 3),
             "error": error_msg,
+            "pred_rows": n_pred,
+            "gold_rows": None if gold_cache.get(qid) is None else len(gold_cache[qid]),
+            "predicted_sql": pred_sql,
         }
         rows.append(row)
 
@@ -149,6 +168,8 @@ def run_eval(model: str, use_retry: bool):
         "guard_block_rate": round(stats["guard_blocked"] / stats["total"], 3),
         "hallucination_rate": round(stats["hallucinated"] / stats["total"], 3),
         "retry_success_rate": round(stats["retry_success"] / max(1, stats["retry_attempted"]), 3),
+        "chart_hint_agreement": round(stats["hint_agree"] / stats["total"], 3),
+        "chart_type_accuracy": round(stats["chart_correct"] / stats["total"], 3),
         "p50_latency": round(p50, 2),
         "p95_latency": round(p95, 2),
     }

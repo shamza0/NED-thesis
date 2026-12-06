@@ -35,3 +35,15 @@ class TestDB:
         )
         assert len(df) > 0
         assert "total_revenue" in df.columns
+
+
+def test_query_timeout_raises_cleanly(monkeypatch):
+    """Regression: the timeout path used to crash with NameError (conn was out of scope)."""
+    from core.db import QueryTimeoutError
+    monkeypatch.setattr(config, "QUERY_TIMEOUT_SEC", 0.2)
+    slow = (
+        "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 500000000) "
+        "SELECT COUNT(*) AS n FROM c"
+    )
+    with pytest.raises(QueryTimeoutError):
+        execute_query(slow)

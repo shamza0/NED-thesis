@@ -80,3 +80,13 @@ def test_aggregate_only_no_limit():
 def test_read_only_select():
     sql = guard("SELECT * FROM restaurants LIMIT 5")
     assert sql is not None
+
+
+def test_replace_function_allowed():
+    sql = guard("SELECT REPLACE(name, 'a', 'b') AS n FROM customers")
+    assert sql is not None
+
+
+def test_replace_into_blocked():
+    with pytest.raises(GuardError):
+        guard("REPLACE INTO customers VALUES (1,'x',1,'2024-01-01')")

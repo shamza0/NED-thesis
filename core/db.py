@@ -26,11 +26,13 @@ def execute_query(sql: str, db_path: Path = None) -> pd.DataFrame:
     db = db_path or config.DB_PATH
     result_holder = {}
     error_holder  = {}
+    conn_holder   = {}   # shared so the caller can interrupt a running query
 
     def _run():
         conn = None
         try:
             conn = _get_conn(db)
+            conn_holder["conn"] = conn
             df = pd.read_sql_query(sql, conn)
             result_holder["df"] = df
         except Exception as e:
@@ -44,7 +46,9 @@ def execute_query(sql: str, db_path: Path = None) -> pd.DataFrame:
     t.join(timeout=config.QUERY_TIMEOUT_SEC)
 
     if t.is_alive():
-        conn.interrupt()
+        c = conn_holder.get("conn")
+        if c is not None:
+            c.interrupt()
         t.join(timeout=1)
         raise QueryTimeoutError(f"Query exceeded {config.QUERY_TIMEOUT_SEC}s timeout")
 

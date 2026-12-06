@@ -81,3 +81,56 @@ def test_table_fallback_returns_none():
     })
     fig = build_chart(df, _plan("table"))
     assert fig is None
+
+
+# --- regression tests for chart rules / override tracking ---
+from core.charts import _is_money_col, build_chart_ex
+
+
+def test_total_orders_is_not_money():
+    assert not _is_money_col("total_orders")
+    assert not _is_money_col("total_customers")
+
+
+def test_revenue_columns_are_money():
+    assert _is_money_col("total_revenue")
+    assert _is_money_col("avg_price")
+
+
+def test_string_dtype_dates_detected_as_temporal():
+    df = pd.DataFrame({"month": pd.Series(["2025-01", "2025-02"], dtype="string"),
+                       "total_revenue": [1.0, 2.0]})
+    fig, kind, _ = build_chart_ex(df, _plan("line"))
+    assert kind == "line"
+
+
+def test_override_flag_set_when_rules_disagree_with_hint():
+    df = pd.DataFrame({"total_orders": [42]})
+    _, kind, overridden = build_chart_ex(df, _plan("bar"))
+    assert kind == "stat" and overridden is True
+
+
+def test_override_flag_clear_when_hint_agrees():
+    df = pd.DataFrame({"restaurant_name": ["A", "B"], "order_count": [2, 1]})
+    _, kind, overridden = build_chart_ex(df, _plan("bar"))
+    assert kind == "bar" and overridden is False
+
+
+# --- interactive chart switcher ---
+from core.charts import available_kinds, build_chart_as
+
+
+def test_available_kinds():
+    assert available_kinds(pd.DataFrame({"n": [1]})) == ["stat", "table"]
+    assert available_kinds(pd.DataFrame({"a": list("xyz"), "n": [1, 2, 3]})) == ["bar", "line", "pie", "table"]
+    big = pd.DataFrame({"a": [f"c{i}" for i in range(14)], "n": range(14)})
+    assert "pie" not in available_kinds(big)
+    assert available_kinds(pd.DataFrame()) == ["table"]
+
+
+def test_build_chart_as_each_kind():
+    df = pd.DataFrame({"a": list("xyz"), "n": [1, 2, 3]})
+    for kind in ("bar", "line", "pie"):
+        assert build_chart_as(df, kind, "t") is not None
+    assert build_chart_as(df, "table", "t") is None
+    assert build_chart_as(df, "scatter", "t") is None     # not offered for this shape
